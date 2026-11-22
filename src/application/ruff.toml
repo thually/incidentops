@@ -1,0 +1,8 @@
+extend = "../../pyproject.toml"
+
+[lint.flake8-tidy-imports.banned-api]
+"fastapi".msg = "La capa de aplicación no puede importar frameworks web (ADR-003)."
+"typer".msg = "La capa de aplicación no puede importar frameworks CLI (ADR-003)."
+"sqlite3".msg = "La capa de aplicación no puede importar drivers de base de datos (ADR-003)."
+"httpx".msg = "La capa de aplicación no puede importar clientes HTTP (ADR-003)."
+"src.adapters".msg = "La capa de aplicación no puede depender de adaptadores concretos (ADR-003)."

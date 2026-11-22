@@ -1,0 +1,10 @@
+extend = "../../pyproject.toml"
+
+[lint.flake8-tidy-imports.banned-api]
+"fastapi".msg = "El dominio no puede importar frameworks web (ADR-003)."
+"pydantic".msg = "El dominio no puede importar librerías de transporte/validación externa (ADR-003)."
+"typer".msg = "El dominio no puede importar frameworks CLI (ADR-003)."
+"sqlite3".msg = "El dominio no puede importar drivers de base de datos (ADR-003)."
+"httpx".msg = "El dominio no puede importar clientes HTTP (ADR-003)."
+"src.application".msg = "El dominio no puede depender de la capa de aplicación (ADR-003)."
+"src.adapters".msg = "El dominio no puede depender de adaptadores (ADR-003)."

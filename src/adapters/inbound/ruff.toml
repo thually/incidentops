@@ -1,0 +1,5 @@
+extend = "../../../pyproject.toml"
+
+[lint.flake8-tidy-imports.banned-api]
+"sqlite3".msg = "Los adaptadores primarios no pueden importar sqlite3 directamente; usa src.adapters.outbound.factory."
+"src.adapters.outbound.sqlite_repository".msg = "Los adaptadores primarios no pueden importar repositorios concretos directamente; usa src.adapters.outbound.factory."

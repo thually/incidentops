@@ -1,0 +1,222 @@
+"""Servicios de aplicación y casos de uso compartidos de IncidentOps."""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import List, Optional
+import uuid
+
+from src.application.ports import IncidentRepositoryPort
+from src.domain.models import (
+    Incident,
+    IncidentStatus,
+    SLAEvaluation,
+    SeverityLevel,
+    TeamName,
+    TriageResult,
+)
+from src.domain.sla_calculator import evaluate_sla_status
+from src.domain.triage_rules import classify_incident_report
+
+
+class ValidationError(ValueError):
+    """Error de validación de entrada en casos de uso de aplicación."""
+
+
+class IncidentNotFoundError(LookupError):
+    """Error cuando el incidente solicitado no existe en el almacenamiento."""
+
+
+@dataclass(frozen=True)
+class ActiveIncidentSummaryItem:
+    """Detalle de un incidente activo junto con su evaluación de SLA."""
+
+    incident_id: str
+    title: str
+    component: str
+    severity: SeverityLevel
+    status: IncidentStatus
+    elapsed_minutes: int
+    is_breached: bool
+    requires_escalation: bool
+
+
+@dataclass(frozen=True)
+class ActiveIncidentsSummary:
+    """Resumen consolidado de incidentes activos y su cumplimiento de SLA."""
+
+    total_active: int
+    breached_count: int
+    incidents: List[ActiveIncidentSummaryItem]
+
+
+@dataclass(frozen=True)
+class IncidentCreationResult:
+    """Resultado de crear un incidente con clasificación y detección de duplicados."""
+
+    incident_id: str
+    title: str
+    status: IncidentStatus
+    created_at: datetime
+    severity: SeverityLevel
+    component: str
+    rationale: str
+    recommended_team: TeamName
+    duplicate_group_key: str
+    consistency_ratio: float
+    is_duplicate: bool
+    duplicate_of: List[str]
+
+
+class IncidentService:
+    """Orquesta los casos de uso de IncidentOps de forma independiente al canal."""
+
+    def __init__(self, repository: Optional[IncidentRepositoryPort] = None) -> None:
+        self._repository = repository
+
+    def check_health(self) -> bool:
+        """Verifica la conectividad operativa con el repositorio configurado."""
+        if self._repository is None:
+            return False
+        return self._repository.check_health()
+
+    def triage_incident(self, incident_id: str, raw_text: str) -> TriageResult:
+        """Valida las entradas y ejecuta el triaje determinista sin persistencia."""
+        if not isinstance(incident_id, str) or not incident_id.strip():
+            raise ValidationError("El campo 'incident_id' no puede estar vacío.")
+        if not isinstance(raw_text, str) or not raw_text.strip():
+            raise ValidationError("El campo 'raw_text' no puede estar vacío.")
+
+        return classify_incident_report(
+            incident_id=incident_id.strip(),
+            raw_text=raw_text.strip(),
+        )
+
+    def create_incident(
+        self,
+        title: str,
+        raw_text: str,
+        incident_id: Optional[str] = None,
+        created_at: Optional[datetime] = None,
+        status: IncidentStatus = "OPEN",
+    ) -> IncidentCreationResult:
+        """Clasifica, detecta duplicados abiertos y persiste un nuevo incidente."""
+        if self._repository is None:
+            raise RuntimeError("Se requiere un repositorio configurado para registrar incidentes.")
+        if not isinstance(title, str) or not title.strip():
+            raise ValidationError("El campo 'title' no puede estar vacío.")
+        if not isinstance(raw_text, str) or not raw_text.strip():
+            raise ValidationError("El campo 'raw_text' no puede estar vacío.")
+
+        final_id = (
+            incident_id.strip()
+            if isinstance(incident_id, str) and incident_id.strip()
+            else f"INC-{uuid.uuid4().hex[:8].upper()}"
+        )
+        final_title = title.strip()
+        final_raw_text = raw_text.strip()
+        final_created_at = created_at or datetime.now()
+
+        triage = classify_incident_report(
+            incident_id=final_id,
+            raw_text=final_raw_text,
+        )
+
+        existing_duplicates = self._repository.find_open_duplicates(
+            triage.duplicate_group_key
+        )
+        duplicate_of = [
+            item.incident_id
+            for item in existing_duplicates
+            if item.incident_id != final_id
+        ]
+
+        incident = Incident(
+            incident_id=final_id,
+            title=final_title,
+            component=triage.component,
+            severity=triage.severity,
+            status=status,
+            created_at=final_created_at,
+            recommended_team=triage.recommended_team,
+            duplicate_group_key=triage.duplicate_group_key,
+        )
+        self._repository.save_incident(
+            incident,
+            duplicate_group_key=triage.duplicate_group_key,
+        )
+
+        return IncidentCreationResult(
+            incident_id=final_id,
+            title=final_title,
+            status=status,
+            created_at=final_created_at,
+            severity=triage.severity,
+            component=triage.component,
+            rationale=triage.rationale,
+            recommended_team=triage.recommended_team,
+            duplicate_group_key=triage.duplicate_group_key,
+            consistency_ratio=triage.consistency_ratio,
+            is_duplicate=len(duplicate_of) > 0,
+            duplicate_of=duplicate_of,
+        )
+
+    def evaluate_incident_sla(
+        self,
+        incident_id: str,
+        reference_time: Optional[datetime] = None,
+    ) -> SLAEvaluation:
+        """Consulta y evalúa el SLA determinista de un incidente registrado."""
+        if self._repository is None:
+            raise RuntimeError("Se requiere un repositorio configurado para consultar SLA.")
+        if not isinstance(incident_id, str) or not incident_id.strip():
+            raise ValidationError("El campo 'incident_id' no puede estar vacío.")
+
+        incident = self._repository.get_incident(incident_id.strip())
+        if incident is None:
+            raise IncidentNotFoundError(f"Incidente '{incident_id.strip()}' no encontrado.")
+
+        eval_time = reference_time or datetime.now(tz=incident.created_at.tzinfo)
+        try:
+            return evaluate_sla_status(incident, reference_time=eval_time)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+
+    def get_active_incidents_summary(
+        self,
+        component_filter: Optional[str] = None,
+        reference_time: Optional[datetime] = None,
+    ) -> ActiveIncidentsSummary:
+        """Consulta incidentes activos y evalúa su SLA de forma determinista."""
+        if self._repository is None:
+            raise RuntimeError("Se requiere un repositorio configurado para consultar incidentes.")
+
+        active_incidents = self._repository.list_active_incidents(
+            component_filter=component_filter
+        )
+
+        items: List[ActiveIncidentSummaryItem] = []
+        breached_count = 0
+
+        for incident in active_incidents:
+            eval_time = reference_time or datetime.now(tz=incident.created_at.tzinfo)
+            sla_eval = evaluate_sla_status(incident, reference_time=eval_time)
+            if sla_eval.is_breached:
+                breached_count += 1
+            items.append(
+                ActiveIncidentSummaryItem(
+                    incident_id=incident.incident_id,
+                    title=incident.title,
+                    component=incident.component,
+                    severity=incident.severity,
+                    status=incident.status,
+                    elapsed_minutes=sla_eval.elapsed_minutes,
+                    is_breached=sla_eval.is_breached,
+                    requires_escalation=sla_eval.requires_escalation,
+                )
+            )
+
+        return ActiveIncidentsSummary(
+            total_active=len(items),
+            breached_count=breached_count,
+            incidents=items,
+        )

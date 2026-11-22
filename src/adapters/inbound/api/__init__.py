@@ -1,0 +1,1 @@
+"""Adaptador primario HTTP (FastAPI)."""

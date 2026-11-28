@@ -17,7 +17,7 @@ from src.adapters.inbound.api.schemas import (
     TriageRequest,
     TriageResponse,
 )
-from src.adapters.outbound.factory import create_repository
+from src.adapters.outbound.factory import create_incident_service
 from src.application.ports import IncidentRepositoryPort
 from src.application.services import (
     IncidentNotFoundError,
@@ -29,8 +29,11 @@ from src.application.services import (
 def create_app(repository: Optional[IncidentRepositoryPort] = None) -> FastAPI:
     """Construye y configura la instancia de FastAPI."""
     fastapi_app = FastAPI(title="IncidentOps API", version="0.1.0")
-    repo = repository if repository is not None else create_repository()
-    service = IncidentService(repository=repo)
+    service = (
+        IncidentService(repository=repository)
+        if repository is not None
+        else create_incident_service()
+    )
 
     @fastapi_app.get(
         "/health",

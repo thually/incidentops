@@ -59,3 +59,26 @@ class TriageResult:
     duplicate_group_key: str = ""
     consistency_ratio: float = 1.0
 
+
+@dataclass(frozen=True)
+class SimilarIncidentMatch:
+    """Coincidencia semántica de un incidente recuperada desde búsqueda vectorial."""
+
+    incident_id: str
+    title: str
+    component: str
+    status: IncidentStatus
+    similarity_score: float
+    snippet: str
+
+
+@dataclass(frozen=True)
+class DuplicateDetectionResult:
+    """Resultado consolidado de detección de duplicados abiertos."""
+
+    is_duplicate: bool
+    duplicate_of: list[str]
+    strategy: str
+    rationale: str
+    candidate_ids: list[str]
+

@@ -123,7 +123,7 @@ def test_bdd_container_files_structure() -> None:
         assert ignored in dockerignore
 
     compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
-    assert "postgres:16-alpine" in compose
+    assert "pgvector/pgvector:pg16" in compose
     assert "pg_isready" in compose
     assert "DATABASE_URL" in compose
     assert "service_healthy" in compose

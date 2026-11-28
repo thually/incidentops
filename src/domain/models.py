@@ -49,7 +49,7 @@ class SLAEvaluation:
 
 @dataclass(frozen=True)
 class TriageResult:
-    """Resultado estructurado producido por el clasificador de triaje con IA."""
+    """Resultado estructurado producido por el clasificador de triaje."""
 
     incident_id: str
     severity: SeverityLevel
@@ -58,6 +58,8 @@ class TriageResult:
     recommended_team: TeamName = "Backend-Core"
     duplicate_group_key: str = ""
     consistency_ratio: float = 1.0
+    strategy: str = "heuristic"
+    similar_incident_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

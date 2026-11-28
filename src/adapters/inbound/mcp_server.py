@@ -37,11 +37,12 @@ logger = _configure_stderr_logger()
 mcp = MCPServer(
     name="incidentops",
     instructions=(
-        "Servidor MCP determinista de IncidentOps. Expone herramientas para "
-        "triaje de incidentes sin persistencia, registro persistente con "
-        "detección de duplicados, resumen de incidentes activos con estado de "
-        "SLA, evaluación puntual de SLA y verificación de salud de la base de "
-        "datos."
+        "Servidor MCP de IncidentOps. Expone herramientas para triaje agéntico "
+        "con memoria semántica histórica y respaldo determinista automático, "
+        "registro persistente con detección semántica de duplicados, búsqueda de "
+        "incidentes similares en pgvector, resumen de incidentes activos con "
+        "estado de SLA, evaluación puntual de SLA y verificación de salud de la "
+        "base de datos."
     ),
 )
 
@@ -94,42 +95,56 @@ def _parse_iso_datetime(value: str | None, field_name: str) -> datetime | None:
 
 @mcp.tool()
 def triage_incident(incident_id: str, raw_text: str) -> dict:
-    """Ejecuta el triaje determinista de un reporte de incidente sin persistirlo.
+    """Clasifica un reporte de incidente con agente LangGraph, memoria semántica y respaldo determinista.
 
     Funcionamiento y efectos:
-        Analiza el texto libre de un reporte aplicando las reglas deterministas del
-        núcleo de dominio de IncidentOps para asignar severidad (`P0` a `P3`),
-        identificar el componente afectado, determinar el equipo responsable
-        (`Backend-Core`, `Platform-SRE`, `Data-DBA` o `Security-IAM`), construir la
-        clave normalizada de duplicados (`<component>:<symptom_category>`) y generar
-        una justificación trazable. Úsala cuando necesites clasificar o pre-evaluar
-        un reporte antes de decidir si registrarlo. Esta herramienta es de solo
-        consulta: NO persiste datos ni modifica el estado de la base de datos.
+        Evalúa el texto libre del reporte para asignar severidad (`P0` a `P3`),
+        componente afectado, equipo responsable (`Backend-Core`, `Platform-SRE`,
+        `Data-DBA` o `Security-IAM`), clave normalizada de duplicados
+        (`<component>:<symptom_category>`) y justificación técnica.
+        Cuando existe `GEMINI_API_KEY`, el agente LangGraph consulta primero la
+        memoria semántica histórica de incidentes registrados (abiertos y resueltos,
+        `only_open=False`, máximo 3 coincidencias con similitud >= `0.45`, sin
+        playbooks externos) para alinear el nombrado con el historial y retorna
+        `strategy="langgraph_agent"` junto con los IDs consultados en
+        `similar_incident_ids`. Si la búsqueda semántica está vacía o falla, el
+        agente continúa clasificando solo con el reporte. Si falta `GEMINI_API_KEY`,
+        el proveedor LLM falla/expira o devuelve un valor fuera de catálogo, degrada
+        automáticamente al motor determinista de reglas (`RuleBasedTriageClassifier`)
+        retornando `strategy="heuristic_fallback"`.
+        Esta herramienta es de solo consulta: NO persiste datos ni modifica el estado
+        de la base de datos.
 
     Args:
         incident_id: Identificador textual del incidente a clasificar (por ejemplo,
             `"INC-1001"`). Debe ser una cadena no vacía; los espacios extremos se
             recortan automáticamente.
         raw_text: Descripción textual o mensaje de alerta del incidente (por ejemplo,
-            `"El gateway de pagos devuelve HTTP 502"`). Debe ser una cadena no vacía
-            con los síntomas observables del fallo.
+            `"Los clientes no pueden completar pagos con tarjeta en checkout"`). Debe
+            ser una cadena no vacía con los síntomas observables del fallo.
 
     Returns:
-        Diccionario JSON con el resultado determinista del triaje y los campos:
+        Diccionario JSON con el resultado del triaje y los campos:
         - `incident_id` (str): Identificador normalizado del incidente evaluado.
         - `severity` (str): Nivel de severidad asignado (`"P0"`, `"P1"`, `"P2"` o `"P3"`).
         - `component` (str): Componente técnico inferido del reporte.
-        - `rationale` (str): Explicación determinista de la clasificación aplicada.
+        - `rationale` (str): Explicación técnica de la clasificación aplicada.
         - `recommended_team` (str): Equipo sugerido (`"Backend-Core"`, `"Platform-SRE"`,
           `"Data-DBA"` o `"Security-IAM"`).
         - `duplicate_group_key` (str): Clave normalizada `<component>:<symptom_category>`
           para agrupar posibles duplicados.
-        - `consistency_ratio` (float): Indicador numérico de consistencia de la regla
-          aplicada (valor entre `0.0` y `1.0`).
+        - `consistency_ratio` (float): Indicador numérico de consistencia/confianza
+          entre `0.0` y `1.0`.
+        - `strategy` (str): Estrategia efectiva aplicada (`"langgraph_agent"`,
+          `"heuristic_fallback"` o `"heuristic"`).
+        - `similar_incident_ids` (list[str]): Hasta 3 identificadores de incidentes
+          históricos similares recuperados como contexto de referencia (`[]` si no
+          hubo coincidencias o si se activó el respaldo determinista).
 
     Raises:
         ValueError: Si `incident_id` o `raw_text` están vacíos o contienen solo
-            espacios en blanco (propagado desde `ValidationError`).
+            espacios en blanco (rechazado antes de invocar al agente o al índice
+            semántico, propagado desde `ValidationError`).
     """
     service = _get_service()
     try:
@@ -148,22 +163,25 @@ def create_incident(
     incident_id: str | None = None,
     created_at: str | None = None,
 ) -> dict:
-    """Clasifica, detecta duplicados abiertos y persiste un nuevo incidente en estado OPEN.
+    """Clasifica (con agente LangGraph + memoria semántica), detecta duplicados y persiste un incidente OPEN.
 
     Funcionamiento y efectos:
-        Ejecuta el triaje determinista sobre `raw_text`, consulta en el repositorio si
-        existen otros incidentes abiertos que compartan la misma `duplicate_group_key`
-        y guarda el nuevo incidente con estado inicial `"OPEN"` en la base de datos
-        configurada vía `DATABASE_URL`. Úsala cuando debas registrar oficialmente un
-        incidente en IncidentOps para su seguimiento y auditoría de SLA. Esta
-        herramienta MODIFICA estado persistente en la base de datos.
+        Ejecuta primero el triaje sobre `raw_text` mediante el clasificador configurado
+        (`LangGraphTriageAgent` con consulta a memoria semántica histórica de hasta 3
+        incidentes abiertos/resueltos y degradación automática a
+        `RuleBasedTriageClassifier` ante errores, timeouts, salidas fuera de catálogo o
+        ausencia de `GEMINI_API_KEY`). A continuación evalúa duplicados abiertos
+        (mediante el detector semántico LangGraph o heurístico), guarda el incidente con
+        estado `"OPEN"` en la base de datos configurada vía `DATABASE_URL` e indexa su
+        embedding en `pgvector` si está disponible. Esta herramienta MODIFICA estado
+        persistente en la base de datos.
 
     Args:
         title: Título breve y descriptivo del incidente (por ejemplo,
             `"Caída en gateway de pagos"`). Debe ser una cadena no vacía.
         raw_text: Descripción técnica detallada o alerta original del incidente usada
-            por el motor determinista para inferir severidad, componente, equipo y
-            clave de duplicados. Debe ser una cadena no vacía.
+            para inferir severidad, componente, equipo, clave de duplicados y
+            similitud semántica. Debe ser una cadena no vacía.
         incident_id: Identificador opcional del incidente (por ejemplo, `"INC-2001"`).
             Si es `None` o una cadena vacía, el servicio genera automáticamente un
             identificador único con formato `"INC-<HEX8>"`.
@@ -177,16 +195,21 @@ def create_incident(
         - `title` (str): Título normalizado del incidente.
         - `status` (str): Estado inicial del incidente (`"OPEN"`).
         - `created_at` (str): Marca temporal de creación serializada en formato ISO 8601.
-        - `severity` (str): Severidad determinista (`"P0"`, `"P1"`, `"P2"` o `"P3"`).
+        - `severity` (str): Severidad asignada (`"P0"`, `"P1"`, `"P2"` o `"P3"`).
         - `component` (str): Componente afectado inferido.
-        - `rationale` (str): Justificación de la clasificación determinista.
+        - `rationale` (str): Justificación técnica de la clasificación.
         - `recommended_team` (str): Equipo responsable recomendado.
         - `duplicate_group_key` (str): Clave normalizada de agrupación de duplicados.
         - `consistency_ratio` (float): Ratio de consistencia del triaje.
-        - `is_duplicate` (bool): `True` si existen otros incidentes abiertos con la
-          misma `duplicate_group_key`; `False` en caso contrario.
+        - `is_duplicate` (bool): `True` si existen otros incidentes abiertos
+          confirmados como duplicados; `False` en caso contrario.
         - `duplicate_of` (list[str]): Lista de `incident_id` de incidentes abiertos
           previos que coinciden como duplicados.
+        - `triage_strategy` (str): Estrategia efectiva de triaje aplicada
+          (`"langgraph_agent"`, `"heuristic_fallback"` o `"heuristic"`).
+        - `similar_incident_ids` (list[str]): Hasta 3 identificadores de incidentes
+          históricos similares recuperados como referencia durante el triaje (`[]` si
+          no hubo coincidencias o si se activó el respaldo determinista).
 
     Raises:
         ValueError: Si `title` o `raw_text` están vacíos, o si `created_at` no cumple

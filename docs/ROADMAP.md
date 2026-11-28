@@ -6,3 +6,4 @@
 | **H002** | **Resumen de incidentes activos** | Permitir consultar los incidentes actualmente activos, incumplimientos de SLA y filtrado por componente desde web y terminal. |
 | **H003** | **Ciclo de vida, duplicados y SLA** | Registrar incidentes entrantes de forma persistente, alertar si ya existe otro equivalente abierto y auditar su SLA en cualquier instante de referencia. |
 | **H004** | **Persistencia relacional dedicada y runtime en contenedores** | Preparar el servicio para ejecución reproducible en contenedores con base de datos relacional dedicada junto con chequeo real de conectividad operativa. |
+| **H005** | **Triaje Agéntico con Respaldo Determinista** | Sustituir las reglas literales de clasificación de severidad, componente, equipo y clave de correlación por un agente inteligente apoyado en el historial de incidentes similares, preservando el motor determinista como respaldo automático en REST, CLI y MCP. |

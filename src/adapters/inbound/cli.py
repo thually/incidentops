@@ -7,7 +7,7 @@ from typing import Optional
 
 import typer
 
-from src.adapters.outbound.factory import create_repository
+from src.adapters.outbound.factory import create_incident_service, create_repository
 from src.application.services import (
     IncidentNotFoundError,
     IncidentService,
@@ -16,6 +16,19 @@ from src.application.services import (
 from src.domain.models import IncidentStatus
 
 app = typer.Typer(help="CLI de IncidentOps para triaje y operaciones.")
+_service_override: Optional[IncidentService] = None
+
+
+def configure_service(service: Optional[IncidentService]) -> None:
+    """Inyecta o reinicia el IncidentService usado por los comandos CLI (útil en pruebas)."""
+    global _service_override
+    _service_override = service
+
+
+def _get_service() -> IncidentService:
+    if _service_override is not None:
+        return _service_override
+    return create_incident_service()
 
 
 def _json_default(value: object) -> str:
@@ -35,7 +48,7 @@ def triage_command(
     raw_text: str = typer.Option(..., "--raw-text", help="Descripción textual del incidente."),
 ) -> None:
     """Clasifica un reporte de incidente e imprime el resultado en formato JSON."""
-    service = IncidentService()
+    service = _get_service()
     try:
         result = service.triage_incident(incident_id=incident_id, raw_text=raw_text)
     except ValidationError as exc:
@@ -68,8 +81,7 @@ def create_command(
             typer.echo(f"Error de validación en --created-at: {exc}", err=True)
             raise typer.Exit(code=1) from exc
 
-    repository = create_repository()
-    service = IncidentService(repository=repository)
+    service = _get_service()
     try:
         result = service.create_incident(
             title=title,

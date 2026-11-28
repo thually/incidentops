@@ -1,6 +1,6 @@
 """Servicios de aplicación y casos de uso compartidos de IncidentOps."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 import logging
 import sys
@@ -11,6 +11,7 @@ from src.application.ports import (
     DuplicateDetectorPort,
     IncidentRepositoryPort,
     IncidentSemanticSearchPort,
+    TriageClassifierPort,
 )
 from src.domain.models import (
     Incident,
@@ -89,6 +90,8 @@ class IncidentCreationResult:
     consistency_ratio: float
     is_duplicate: bool
     duplicate_of: List[str]
+    triage_strategy: str = "heuristic"
+    similar_incident_ids: List[str] = field(default_factory=list)
 
 
 class IncidentService:
@@ -99,10 +102,12 @@ class IncidentService:
         repository: Optional[IncidentRepositoryPort] = None,
         semantic_store: Optional[IncidentSemanticSearchPort] = None,
         duplicate_detector: Optional[DuplicateDetectorPort] = None,
+        triage_classifier: Optional[TriageClassifierPort] = None,
     ) -> None:
         self._repository = repository
         self._semantic_store = semantic_store
         self._duplicate_detector = duplicate_detector
+        self._triage_classifier = triage_classifier
 
     def check_health(self) -> bool:
         """Verifica la conectividad operativa con el repositorio configurado."""
@@ -110,14 +115,26 @@ class IncidentService:
             return False
         return self._repository.check_health()
 
+    def _classify_report(self, incident_id: str, raw_text: str) -> TriageResult:
+        """Ejecuta el clasificador inyectado o el motor determinista por defecto."""
+        if self._triage_classifier is not None:
+            return self._triage_classifier.classify(
+                incident_id=incident_id,
+                raw_text=raw_text,
+            )
+        return classify_incident_report(
+            incident_id=incident_id,
+            raw_text=raw_text,
+        )
+
     def triage_incident(self, incident_id: str, raw_text: str) -> TriageResult:
-        """Valida las entradas y ejecuta el triaje determinista sin persistencia."""
+        """Valida las entradas y ejecuta el triaje sin persistencia."""
         if not isinstance(incident_id, str) or not incident_id.strip():
             raise ValidationError("El campo 'incident_id' no puede estar vacío.")
         if not isinstance(raw_text, str) or not raw_text.strip():
             raise ValidationError("El campo 'raw_text' no puede estar vacío.")
 
-        return classify_incident_report(
+        return self._classify_report(
             incident_id=incident_id.strip(),
             raw_text=raw_text.strip(),
         )
@@ -147,7 +164,7 @@ class IncidentService:
         final_raw_text = raw_text.strip()
         final_created_at = created_at or datetime.now()
 
-        triage = classify_incident_report(
+        triage = self._classify_report(
             incident_id=final_id,
             raw_text=final_raw_text,
         )
@@ -217,6 +234,8 @@ class IncidentService:
             consistency_ratio=triage.consistency_ratio,
             is_duplicate=is_duplicate,
             duplicate_of=duplicate_of,
+            triage_strategy=triage.strategy,
+            similar_incident_ids=list(triage.similar_incident_ids),
         )
 
     def search_similar_incidents(

@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from src.domain.models import IncidentStatus, SeverityLevel, TeamName
 
@@ -32,6 +32,8 @@ class TriageResponse(BaseModel):
     recommended_team: TeamName
     duplicate_group_key: str
     consistency_ratio: float
+    strategy: str = "heuristic"
+    similar_incident_ids: List[str] = Field(default_factory=list)
 
 
 class ActiveIncidentItem(BaseModel):
@@ -87,6 +89,8 @@ class IncidentCreatedResponse(BaseModel):
     consistency_ratio: float
     is_duplicate: bool
     duplicate_of: List[str]
+    triage_strategy: str = "heuristic"
+    similar_incident_ids: List[str] = Field(default_factory=list)
 
 
 class SLAEvaluationResponse(BaseModel):

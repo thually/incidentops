@@ -1,0 +1,130 @@
+[
+  {
+    "case_id": "DEDUP-01",
+    "category": "duplicado_lexico",
+    "inputs": {
+      "incident_id": "INC-1006",
+      "title": "Caída de pasarela de cobros con tarjeta (HTTP 502)",
+      "raw_text": "Otra vez cayó la pasarela de cobros con tarjeta, a nuestros clientes les sale error 502 al intentar pagar el carrito de compras.",
+      "duplicate_group_key": "payments-gateway:http-502-outage"
+    },
+    "expectations": {
+      "is_duplicate": true,
+      "duplicate_of": ["INC-1001"],
+      "expected_agent_strategy": "langgraph_semantic_agent",
+      "notes": "Duplicado léxico directo de INC-1001 proveniente de data/sample_incidents.json."
+    }
+  },
+  {
+    "case_id": "DEDUP-02",
+    "category": "duplicado_lexico",
+    "inputs": {
+      "incident_id": "INC-3101",
+      "title": "Error HTTP 502 en gateway de pagos con tarjeta de crédito",
+      "raw_text": "El gateway de pagos devuelve HTTP 502 Bad Gateway en todas las transacciones con tarjeta de crédito y los comercios no pueden cobrar.",
+      "duplicate_group_key": "payments-gateway:http-502-outage"
+    },
+    "expectations": {
+      "is_duplicate": true,
+      "duplicate_of": ["INC-1001"],
+      "expected_agent_strategy": "langgraph_semantic_agent",
+      "notes": "Duplicado léxico de INC-1001 de la Práctica Guiada Semana 3."
+    }
+  },
+  {
+    "case_id": "DEDUP-03",
+    "category": "duplicado_parafraseado",
+    "inputs": {
+      "incident_id": "INC-1008",
+      "title": "Lentitud en listado de historial de clientes corporativos",
+      "raw_text": "El listado de planes e historial tarda más de 3 segundos en responder cada vez que abrimos la pestaña de clientes corporativos con más de 10,000 registros.",
+      "duplicate_group_key": "reporting-dashboard:slow-corporate-list"
+    },
+    "expectations": {
+      "is_duplicate": true,
+      "duplicate_of": ["INC-1003"],
+      "expected_agent_strategy": "langgraph_semantic_agent",
+      "notes": "Duplicado parafraseado de INC-1003 proveniente de data/sample_incidents.json; la heurística falla por clave distinta."
+    }
+  },
+  {
+    "case_id": "DEDUP-04",
+    "category": "duplicado_parafraseado",
+    "inputs": {
+      "incident_id": "INC-3202",
+      "title": "Clientes incapaces de completar compras con tarjeta",
+      "raw_text": "Desde hace unos minutos los compradores no logran finalizar sus compras con tarjeta en el checkout porque el procesador de pagos rechaza las solicitudes con fallos del servidor.",
+      "duplicate_group_key": "checkout-cards:payment-rejection"
+    },
+    "expectations": {
+      "is_duplicate": true,
+      "duplicate_of": ["INC-1001"],
+      "expected_agent_strategy": "langgraph_semantic_agent",
+      "notes": "Duplicado parafraseado de INC-1001 sin mencionar explícitamente HTTP 502."
+    }
+  },
+  {
+    "case_id": "DEDUP-05",
+    "category": "trampa_falso_positivo",
+    "inputs": {
+      "incident_id": "INC-3203",
+      "title": "Error OOM en Redis de sesiones JWT al validar checkout de pagos",
+      "raw_text": "El clúster de Redis que almacena sesiones JWT se quedó sin memoria (OOMKilled) y los usuarios no pueden refrescar su token de autenticación antes de entrar al módulo de pagos.",
+      "duplicate_group_key": "auth-redis:jwt-oom"
+    },
+    "expectations": {
+      "is_duplicate": false,
+      "duplicate_of": [],
+      "expected_agent_strategy": "langgraph_semantic_agent",
+      "notes": "Trampa de falso positivo: menciona pagos pero la causa raíz es OOM en Redis de sesiones JWT, no HTTP 502 en gateway de pagos."
+    }
+  },
+  {
+    "case_id": "DEDUP-06",
+    "category": "trampa_falso_positivo",
+    "inputs": {
+      "incident_id": "INC-4101",
+      "title": "Fallo de respaldo nocturno pg_dump por disco de backups lleno",
+      "raw_text": "El trabajo nocturno de pg_dump contra PostgreSQL falló porque el volumen montado en /mnt/backups alcanzó el 100% de ocupación. El servicio de facturación y sus conexiones activas operan con normalidad.",
+      "duplicate_group_key": "billing-db:backup-disk-full"
+    },
+    "expectations": {
+      "is_duplicate": false,
+      "duplicate_of": [],
+      "expected_agent_strategy": "langgraph_semantic_agent",
+      "notes": "Trampa de falso positivo: menciona PostgreSQL y facturación pero es disco de backups lleno en pg_dump, no saturación del pool de conexiones (INC-1005)."
+    }
+  },
+  {
+    "case_id": "DEDUP-07",
+    "category": "incidente_unico",
+    "inputs": {
+      "incident_id": "INC-4102",
+      "title": "Fallo de verificación de firma HMAC-SHA256 en webhooks hacia Slack",
+      "raw_text": "Los webhooks salientes hacia el canal de alertas en Slack están siendo rechazados con HTTP 401 porque la firma HMAC-SHA256 no coincide tras rotar el signing secret.",
+      "duplicate_group_key": "webhooks-slack:hmac-sha256-failure"
+    },
+    "expectations": {
+      "is_duplicate": false,
+      "duplicate_of": [],
+      "expected_agent_strategy": "semantic_short_circuit",
+      "notes": "Incidente único sin relación semántica con el corpus semilla; debe activar semantic_short_circuit."
+    }
+  },
+  {
+    "case_id": "DEDUP-08",
+    "category": "incidente_unico",
+    "inputs": {
+      "incident_id": "INC-4103",
+      "title": "Desfase horario UTC en cronjobs de conciliación de inventario",
+      "raw_text": "Los cronjobs de conciliación de inventario en bodega se están disparando 5 horas tarde debido a una configuración incorrecta de zona horaria UTC en el scheduler de Kubernetes.",
+      "duplicate_group_key": "inventory-cron:utc-offset-drift"
+    },
+    "expectations": {
+      "is_duplicate": false,
+      "duplicate_of": [],
+      "expected_agent_strategy": "semantic_short_circuit",
+      "notes": "Incidente único sin relación semántica con el corpus semilla; debe activar semantic_short_circuit."
+    }
+  }
+]

@@ -12,6 +12,67 @@ from psycopg.rows import dict_row
 from src.domain.models import IncidentStatus, SimilarIncidentMatch
 
 
+_SQL_SEARCH_ALL = """
+    SELECT
+        incident_id,
+        title,
+        raw_text,
+        component,
+        status,
+        1 - (embedding <=> %s::vector) AS similarity_score
+    FROM incident_embeddings
+    WHERE 1 - (embedding <=> %s::vector) >= %s
+    ORDER BY embedding <=> %s::vector ASC
+    LIMIT %s
+"""
+
+_SQL_SEARCH_ALL_EXCLUDE = """
+    SELECT
+        incident_id,
+        title,
+        raw_text,
+        component,
+        status,
+        1 - (embedding <=> %s::vector) AS similarity_score
+    FROM incident_embeddings
+    WHERE 1 - (embedding <=> %s::vector) >= %s
+      AND incident_id <> %s
+    ORDER BY embedding <=> %s::vector ASC
+    LIMIT %s
+"""
+
+_SQL_SEARCH_OPEN = """
+    SELECT
+        incident_id,
+        title,
+        raw_text,
+        component,
+        status,
+        1 - (embedding <=> %s::vector) AS similarity_score
+    FROM incident_embeddings
+    WHERE 1 - (embedding <=> %s::vector) >= %s
+      AND status IN ('OPEN', 'IN_PROGRESS', 'ESCALATION_REQUIRED')
+    ORDER BY embedding <=> %s::vector ASC
+    LIMIT %s
+"""
+
+_SQL_SEARCH_OPEN_EXCLUDE = """
+    SELECT
+        incident_id,
+        title,
+        raw_text,
+        component,
+        status,
+        1 - (embedding <=> %s::vector) AS similarity_score
+    FROM incident_embeddings
+    WHERE 1 - (embedding <=> %s::vector) >= %s
+      AND status IN ('OPEN', 'IN_PROGRESS', 'ESCALATION_REQUIRED')
+      AND incident_id <> %s
+    ORDER BY embedding <=> %s::vector ASC
+    LIMIT %s
+"""
+
+
 class PgVectorIncidentSemanticStore:
     """Implementa IncidentSemanticSearchPort usando pgvector y gemini-embedding-001."""
 
@@ -160,32 +221,50 @@ class PgVectorIncidentSemanticStore:
             return []
 
         query_vector = Vector(self._embed_text(query_text.strip()))
-        where_clauses = ["1 - (embedding <=> %s::vector) >= %s"]
-        where_params: list[Any] = [query_vector, float(min_similarity)]
+        excluded_id = (
+            exclude_incident_id.strip()
+            if exclude_incident_id and exclude_incident_id.strip()
+            else None
+        )
 
-        if only_open:
-            where_clauses.append(
-                "status IN ('OPEN', 'IN_PROGRESS', 'ESCALATION_REQUIRED')"
-            )
-
-        if exclude_incident_id and exclude_incident_id.strip():
-            where_clauses.append("incident_id <> %s")
-            where_params.append(exclude_incident_id.strip())
-
-        sql = f"""
-            SELECT
-                incident_id,
-                title,
-                raw_text,
-                component,
-                status,
-                1 - (embedding <=> %s::vector) AS similarity_score
-            FROM incident_embeddings
-            WHERE {" AND ".join(where_clauses)}
-            ORDER BY embedding <=> %s::vector ASC
-            LIMIT %s
-        """
-        params: list[Any] = [query_vector, *where_params, query_vector, int(limit)]
+        if only_open and excluded_id:
+            sql = _SQL_SEARCH_OPEN_EXCLUDE
+            params: list[Any] = [
+                query_vector,
+                query_vector,
+                float(min_similarity),
+                excluded_id,
+                query_vector,
+                int(limit),
+            ]
+        elif only_open:
+            sql = _SQL_SEARCH_OPEN
+            params = [
+                query_vector,
+                query_vector,
+                float(min_similarity),
+                query_vector,
+                int(limit),
+            ]
+        elif excluded_id:
+            sql = _SQL_SEARCH_ALL_EXCLUDE
+            params = [
+                query_vector,
+                query_vector,
+                float(min_similarity),
+                excluded_id,
+                query_vector,
+                int(limit),
+            ]
+        else:
+            sql = _SQL_SEARCH_ALL
+            params = [
+                query_vector,
+                query_vector,
+                float(min_similarity),
+                query_vector,
+                int(limit),
+            ]
 
         with self._connect() as conn:
             self._ensure_schema(conn)

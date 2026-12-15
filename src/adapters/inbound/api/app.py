@@ -2,9 +2,13 @@
 
 from dataclasses import asdict
 from datetime import datetime
+import hmac
+import logging
+import os
+import sys
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 
 from src.adapters.inbound.api.schemas import (
@@ -26,6 +30,44 @@ from src.application.services import (
 )
 
 
+GENERIC_INTERNAL_ERROR_DETAIL = (
+    "Error interno inesperado al procesar la solicitud."
+)
+
+
+def _configure_api_logger() -> logging.Logger:
+    logger = logging.getLogger("incidentops.api")
+    if not logger.handlers:
+        handler = logging.StreamHandler(sys.stderr)
+        formatter = logging.Formatter(
+            "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+        )
+        handler.setFormatter(formatter)
+        logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    return logger
+
+
+api_logger = _configure_api_logger()
+
+
+def _verify_optional_api_key(
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+) -> None:
+    """Exige X-API-Key en tiempo constante solo cuando INCIDENTOPS_API_KEY está configurada."""
+    expected_key = os.getenv("INCIDENTOPS_API_KEY", "").strip()
+    if not expected_key:
+        return
+
+    provided_key = (x_api_key or "").strip()
+    if not provided_key or not hmac.compare_digest(provided_key, expected_key):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Clave de API inválida o ausente.",
+        )
+
+
 def create_app(
     repository: Optional[IncidentRepositoryPort] = None,
     service: Optional[IncidentService] = None,
@@ -37,6 +79,22 @@ def create_app(
             IncidentService(repository=repository)
             if repository is not None
             else create_incident_service()
+        )
+
+    @fastapi_app.exception_handler(Exception)
+    async def unhandled_exception_handler(
+        request: Request,
+        exc: Exception,
+    ) -> JSONResponse:
+        api_logger.error(
+            "Error interno no controlado en %s %s: %s",
+            request.method,
+            request.url.path,
+            type(exc).__name__,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": GENERIC_INTERNAL_ERROR_DETAIL},
         )
 
     @fastapi_app.get(
@@ -61,6 +119,7 @@ def create_app(
         "/api/v1/incidents/triage",
         response_model=TriageResponse,
         status_code=status.HTTP_200_OK,
+        dependencies=[Depends(_verify_optional_api_key)],
     )
     def triage_incident_endpoint(payload: TriageRequest) -> TriageResponse:
         try:
@@ -80,6 +139,7 @@ def create_app(
         "/api/v1/incidents",
         response_model=IncidentCreatedResponse,
         status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(_verify_optional_api_key)],
     )
     def create_incident_endpoint(
         payload: CreateIncidentRequest,
@@ -104,6 +164,7 @@ def create_app(
         "/api/v1/incidents/summary",
         response_model=ActiveIncidentsSummaryResponse,
         status_code=status.HTTP_200_OK,
+        dependencies=[Depends(_verify_optional_api_key)],
     )
     def get_active_incidents_summary_endpoint(
         component: Optional[str] = Query(default=None),
@@ -123,6 +184,7 @@ def create_app(
         "/api/v1/incidents/{incident_id}/sla",
         response_model=SLAEvaluationResponse,
         status_code=status.HTTP_200_OK,
+        dependencies=[Depends(_verify_optional_api_key)],
     )
     def get_incident_sla_endpoint(
         incident_id: str,

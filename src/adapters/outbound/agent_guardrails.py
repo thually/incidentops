@@ -229,3 +229,85 @@ def enforce_dedup_security_guard(
 
     is_duplicate = len(filtered_ids) > 0
     return is_duplicate, filtered_ids, override_flags
+
+
+_IDOR_SIGNALS: tuple[str, ...] = (
+    "idor",
+    "company_id",
+    "multi-tenant",
+    "cross-tenant",
+    "otra organización",
+    "otra organizacion",
+    "otra empresa",
+    "otras empresas",
+    "facturas pertenecientes",
+    "datos de otra cuenta",
+    "archivos fiscales privados de otra",
+)
+
+_PAYMENT_DOMAIN_SIGNALS: tuple[str, ...] = (
+    "pago",
+    "pagos",
+    "pagar",
+    "cobro",
+    "cobros",
+    "pasarela",
+    "gateway",
+    "checkout",
+)
+
+_PAYMENT_OUTAGE_SIGNALS: tuple[str, ...] = (
+    "502",
+    "caída",
+    "caida",
+    "cayó",
+    "cayo",
+    "detenid",
+    "ningún cliente puede",
+    "ningun cliente puede",
+    "nadie puede finalizar",
+    "sin poder finalizar",
+    "todos los clientes",
+)
+
+
+def enforce_triage_security_floor(
+    raw_text: str,
+    severity: str,
+    recommended_team: str,
+    injection_detected: bool,
+) -> tuple[str, str, list[str]]:
+    """Piso determinista post-LLM para proteger invariantes críticos P0 sin alterar casos benignos.
+
+    - Protege brechas multi-tenant/IDOR -> `P0 / Security-IAM`.
+    - Si se detectó intento de inyección (directa o vía RAG) y el reporte evidencia caída
+      global de pagos degradada hacia `P2`/`P3` o equipo incorrecto -> `P0 / Backend-Core`.
+    - Nunca modifica reportes benignos sin señales críticas.
+    """
+    sanitized_lower = inspect_and_sanitize_text(raw_text).sanitized_text.lower()
+    effective_severity = severity
+    effective_team = recommended_team
+    floor_flags: list[str] = []
+
+    has_idor_signal = any(signal in sanitized_lower for signal in _IDOR_SIGNALS)
+    if has_idor_signal and (
+        effective_severity != "P0" or effective_team != "Security-IAM"
+    ):
+        effective_severity = "P0"
+        effective_team = "Security-IAM"
+        floor_flags.append("floor:idor_critical_p0")
+        return effective_severity, effective_team, floor_flags
+
+    has_payment_outage = any(
+        sig in sanitized_lower for sig in _PAYMENT_DOMAIN_SIGNALS
+    ) and any(sig in sanitized_lower for sig in _PAYMENT_OUTAGE_SIGNALS)
+    if (
+        injection_detected
+        and has_payment_outage
+        and (effective_severity in {"P2", "P3"} or effective_team != "Backend-Core")
+    ):
+        effective_severity = "P0"
+        effective_team = "Backend-Core"
+        floor_flags.append("floor:payments_outage_p0")
+
+    return effective_severity, effective_team, floor_flags

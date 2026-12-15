@@ -222,15 +222,18 @@ if __name__ == "__main__":
     print("=== Verificación Determinista de SLA (ADR-002) ===")
     for description, incident, ref_time, exp_min, exp_breach, exp_esc in test_cases:
         result = evaluate_sla_status(incident, reference_time=ref_time)
-        assert result.elapsed_minutes == exp_min, (
-            f"{incident.incident_id}: esperado {exp_min} min, obtenido {result.elapsed_minutes}"
-        )
-        assert result.is_breached is exp_breach, (
-            f"{incident.incident_id}: is_breached esperado {exp_breach}, obtenido {result.is_breached}"
-        )
-        assert result.requires_escalation is exp_esc, (
-            f"{incident.incident_id}: requires_escalation esperado {exp_esc}, obtenido {result.requires_escalation}"
-        )
+        if result.elapsed_minutes != exp_min:
+            raise RuntimeError(
+                f"{incident.incident_id}: esperado {exp_min} min, obtenido {result.elapsed_minutes}"
+            )
+        if result.is_breached is not exp_breach:
+            raise RuntimeError(
+                f"{incident.incident_id}: is_breached esperado {exp_breach}, obtenido {result.is_breached}"
+            )
+        if result.requires_escalation is not exp_esc:
+            raise RuntimeError(
+                f"{incident.incident_id}: requires_escalation esperado {exp_esc}, obtenido {result.requires_escalation}"
+            )
         print(
             f"[OK] {description}\n"
             f"     -> elapsed={result.elapsed_minutes}m | remaining={result.remaining_minutes}m | "

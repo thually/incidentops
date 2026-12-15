@@ -11,8 +11,8 @@ from src.domain.models import IncidentStatus, SeverityLevel, TeamName
 class TriageRequest(BaseModel):
     """Carga útil de entrada para clasificar un reporte de incidente."""
 
-    incident_id: str
-    raw_text: str
+    incident_id: str = Field(..., max_length=64)
+    raw_text: str = Field(..., max_length=4000)
 
     @field_validator("incident_id", "raw_text")
     @classmethod
@@ -60,9 +60,9 @@ class ActiveIncidentsSummaryResponse(BaseModel):
 class CreateIncidentRequest(BaseModel):
     """Carga útil de entrada para registrar un incidente persistente."""
 
-    title: str
-    raw_text: str
-    incident_id: Optional[str] = None
+    title: str = Field(..., max_length=200)
+    raw_text: str = Field(..., max_length=4000)
+    incident_id: Optional[str] = Field(default=None, max_length=64)
     created_at: Optional[datetime] = None
     status: IncidentStatus = "OPEN"
 

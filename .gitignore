@@ -7,4 +7,5 @@ venv/
 *.db
 .pytest_cache/
 .ruff_cache/
+.coverage
 .vscode/

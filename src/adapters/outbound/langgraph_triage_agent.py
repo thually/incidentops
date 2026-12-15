@@ -12,6 +12,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
+from src.adapters.outbound.observability import configure_mlflow_tracing
 from src.application.ports import IncidentSemanticSearchPort
 from src.domain.models import (
     SeverityLevel,
@@ -145,6 +146,7 @@ class LangGraphTriageAgent:
         max_similar: int = 3,
         timeout: float = 20.0,
     ) -> None:
+        configure_mlflow_tracing()
         self._semantic_store = semantic_store
         self._fallback_classifier = RuleBasedTriageClassifier(
             strategy="heuristic_fallback"

@@ -1,0 +1,40 @@
+name: IncidentOps Quality Gate
+
+on:
+  push:
+    branches:
+      - main
+      - "entregable-*"
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  quality-gate:
+    name: Lint, Boundaries, Coverage >= 80% & Compose
+    runs-on: ubuntu-latest
+
+    env:
+      MLFLOW_TRACING_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install dependencies reproducibly
+        run: uv sync --frozen
+
+      - name: Lint and hexagonal boundary checks (Ruff + TID251)
+        run: uv run ruff check src/ evals/ tests/
+
+      - name: Run test suite with domain & application coverage >= 80%
+        run: uv run pytest -v --cov=src/domain --cov=src/application --cov-report=term-missing --cov-fail-under=80
+
+      - name: Validate Docker Compose (eval profile)
+        run: docker compose --profile eval config -q
